@@ -85,6 +85,7 @@ GetOptions(
     'poweroff'          => \$do_poweroff,
     'energy-calib'      => \$do_energy_calib,
     'set-energy-calib=s' => \$set_energy_calib,
+    'try-calib=s'       => \$opts{try_calib},
     'monitor'           => \$do_monitor,
     'plot:s'            => \$plot_dir,
     'dir=s'             => \$opts{dir},
@@ -127,6 +128,20 @@ if ($opts{interval} <= 0) {
 if ($opts{format} !~ /^(?:text|csv|json)$/) {
     print STDERR "Error: --format must be text, csv or json\n";
     exit 1;
+}
+if (defined $opts{try_calib}) {
+    # Display-only override for --spectrum: never written to the device.
+    my @t = split /,/, $opts{try_calib}, -1;
+    my $num = qr/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+    unless (@t == 3 && !grep { !/$num/ } @t) {
+        print STDERR "Error: --try-calib expects A0,A1,A2 (three numbers)\n";
+        exit 1;
+    }
+    unless ($do_spectrum || $do_accum) {
+        print STDERR "Error: --try-calib only applies to --spectrum or --accum\n";
+        exit 1;
+    }
+    $opts{try_calib} = [ map { 0 + $_ } @t ];
 }
 
 my $rc_dev = RadiaCode::BLE->new(%opts);
@@ -277,6 +292,7 @@ sub new {
         format          => $o{format} // 'text',
         output          => $o{output},
         backfill        => $o{backfill} // 0,
+        try_calib       => $o{try_calib},   # [a0,a1,a2] display override, or undef
 
         socket          => undef,
         out             => \*STDOUT,
@@ -1183,7 +1199,9 @@ sub print_spectrum {
     }
 
     my @c = @{ $s->{counts} };
-    my ($a0, $a1, $a2) = @{$s}{qw(a0 a1 a2)};
+    # --try-calib replaces the device's calibration for the keV labels only.
+    my $trying = defined $self->{try_calib};
+    my ($a0, $a1, $a2) = $trying ? @{ $self->{try_calib} } : @{$s}{qw(a0 a1 a2)};
     my $total = 0; $total += $_ for @c;
     my ($peak_ch, $peak) = (0, -1);
     for my $i (0 .. $#c) { ($peak_ch, $peak) = ($i, $c[$i]) if $c[$i] > $peak; }
@@ -1195,6 +1213,7 @@ sub print_spectrum {
             format_version => $fmt,
             duration_s    => $s->{duration_s},
             calibration   => { a0 => $a0, a1 => $a1, a2 => $a2 },
+            calibration_override => $trying ? JSON::PP::true() : JSON::PP::false(),
             channels      => scalar(@c),
             total_counts  => $total,
             counts        => \@c,
@@ -1209,6 +1228,10 @@ sub print_spectrum {
         printf "Spectrum:       %s (format v%d)\n", $accum ? 'accumulated' : 'current', $fmt;
         printf "Duration:       %d s\n", $s->{duration_s};
         printf "Calibration:    a0=%.4f a1=%.6f a2=%.9f\n", $a0, $a1, $a2;
+        if ($trying) {
+            printf "                (--try-calib override for the keV labels only; device has a0=%.4f a1=%.6f a2=%.9f, not changed)\n",
+                @{$s}{qw(a0 a1 a2)};
+        }
         printf "Channels:       %d\n", scalar @c;
         printf "Total counts:   %d\n", $total;
         if (@c) {
@@ -2141,6 +2164,13 @@ each channel.
 =item B<--accum>
 
 With C<--spectrum>, read the accumulated spectrum instead of the current one.
+
+=item B<--try-calib> I<A0,A1,A2>
+
+With C<--spectrum> or C<--accum>, label the channels with these coefficients instead of the
+device's (a0 + a1*ch + a2*ch^2). This is for looking at what a different calibration would
+mean. It only changes the keV labels in the output. It does not write anything to the
+device, and it does not change the counts.
 
 =item B<--spectrum-reset>
 
