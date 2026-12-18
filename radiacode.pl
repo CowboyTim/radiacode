@@ -2170,7 +2170,8 @@ With C<--spectrum>, read the accumulated spectrum instead of the current one.
 With C<--spectrum> or C<--accum>, label the channels with these coefficients instead of the
 device's (a0 + a1*ch + a2*ch^2). This is for looking at what a different calibration would
 mean. It only changes the keV labels in the output. It does not write anything to the
-device, and it does not change the counts.
+device, and it does not change the counts. With C<--format json> the output has
+C<calibration_override> set to true when the override is in use.
 
 =item B<--spectrum-reset>
 
